@@ -1,0 +1,16 @@
+{
+ "verdict": "FAIL",
+ "adapters": {
+  "a0": {
+   "dir": "..\\..\\lora-reason",
+   "file_B": 2.5343003599840017,
+   "loaded_B": 2.534300366874384
+  },
+  "a1": {
+   "dir": "..\\..\\lora-know",
+   "file_B": 1.7820594621895907,
+   "loaded_B": 0.0
+  }
+ },
+ "sloppy": true
+}
