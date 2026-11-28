@@ -127,6 +127,66 @@ branches nested through `from_pretrained`, so the checker itself was dropping th
 while reporting `FAIL` and looking plausible. That is the point of the tool: this is the failure
 you get by default, not the one you get by being careless.
 
+## 2026-11-27 update: the merge itself, not just the load
+
+The load check above catches an adapter that never arrived. There is a second, quieter way to measure
+something other than what you think: the merge operator.
+
+peft's `add_weighted_adapter(..., combination_type="linear")` builds
+
+```
+A_new = Σ_i sqrt(w_i·s_i)·A_i ,  B_new = Σ_i sqrt(w_i·s_i)·B_i ,  s_i = alpha_i/r_i
+```
+
+so the delta it applies at forward time is
+
+```
+Σ_i w_i·s_i·B_i·A_i                        the weighted sum you asked for
++ Σ_{i≠j} sqrt(w_i s_i) sqrt(w_j s_j)·B_i·A_j    cross terms — absent from a materialised merge
+```
+
+`cross_term.py` reads two adapter directories and reports `||cross||/||target||` per module, without
+loading a model (seconds, CPU):
+
+```bash
+python cross_term.py --adapters a,b --scan 0.05 0.95 0.05
+```
+
+At the 0.18 mixing weight on a Qwen2.5-0.5B pair that ratio is **0.55**; it peaks near 1.03 at w=0.60.
+
+What it did to the score, same weights / same 120 items / same seeds, sys prompt:
+
+| | 0.18 | 0.60 | 0.75 |
+|---|---|---|---|
+| materialised weighted sum | 96.7 | 89.7 | 90.0 |
+| peft `linear` | 85.1 | 89.7 | 90.1 |
+
+At 0.18 the gap is 11.6 points; at 0.60 there is none, although the cross term is twice as large there.
+The gap is not a precision effect — carrying the same algebra out in fp32 changes nothing (85.1 both
+ways) — and it is not the low-rank forward path either: materialising `target + cross` into the weights
+reproduces the drop (71.7 / 77.5 / 81.7 on the three seeds that flip).
+
+The mechanism is a mode switch. On this prompt the model normally writes its steps and scores ~96;
+the altered delta pushes it into answering directly, which scores ~69. Across 66 runs at this weight,
+`accuracy = 68.6 + 27.3 × step_rate`, R² = 0.92. Same weights, same prompt, a different mode mix,
+and the difference lands entirely in the score.
+
+Two honest limits:
+
+- A large cross-term ratio does not imply a lower score. At 1.5B, same weight point, the same merge
+  costs 1.1 points — that model is already answering directly there, so there is no boundary nearby.
+- So the useful output is not "use the materialised merge". It is: **run the same weights through both
+  operators once, and treat any weight point whose two readings disagree by more than noise as an
+  interval, not a number.** Cheapest instance of that rule in this repo.
+
 ## License
 
 MIT.
+
+## 2026-11-26 update
+
+We added three things:
+
+- `evallint/` — an audit checker for *existing* evaluation result files. It does not load a model; it reads the JSON and reports five checks (scoring extractor, answer-mode/style, train-set overlap, fidelity, template placeholders) with a verdict and a responsibility label. 976 historical outputs are in `docs/`.
+- `verify_install.py` — compares a mounted run against an un-mounted base reference question by question. If the two are byte-identical, the adapter was probably never installed.
+- `docs/` — the second paper draft (`第二篇-成稿-20261126.md`) and the 2026-11-26 per-experiment results (entry-point pinning, format differential, template probe).

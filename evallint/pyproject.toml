@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "evallint"
+version = "0.1.0"
+description = "给已有的评测输出做三项体检：判分口径、作答模式、题集污染"
+readme = "README.md"
+requires-python = ">=3.8"
+license = { text = "MIT" }
+authors = [{ name = "TODO" }]
+dependencies = []          # 核心三查不依赖任何第三方库
+
+[project.optional-dependencies]
+installed = ["torch", "transformers", "peft", "safetensors"]
+
+[project.scripts]
+evallint = "evallint.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["evallint*"]

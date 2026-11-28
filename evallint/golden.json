@@ -1,0 +1,36 @@
+{
+  "dist": {
+    "ok": 555,
+    "bad": 46,
+    "warn": 375
+  },
+  "columns": {
+    "scoring": {
+      "ok": 318,
+      "bad": 44,
+      "info": 303,
+      "warn": 309,
+      "na": 2
+    },
+    "tpl": {
+      "ok": 950,
+      "info": 20,
+      "warn": 4,
+      "bad": 2
+    },
+    "mode": {
+      "info": 916,
+      "ok": 60
+    },
+    "contam": {
+      "info": 916,
+      "warn": 60
+    },
+    "fid": {
+      "ok": 192,
+      "warn": 46,
+      "na": 738
+    }
+  },
+  "n_files": 976
+}
