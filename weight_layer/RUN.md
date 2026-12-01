@@ -45,6 +45,26 @@ s2     名义秩 中位 32  有效秩90% 中位 10（均值 9.7）
 The load-bearing number is the nominal rank: the clean sum keeps `2r = 32`, the cross-term merge
 collapses to `r = 16`.
 
+## Is the merged model really "just weights"?
+
+```
+python check_pure_weights.py --merged merged-s1
+```
+
+It reads `merge_recipe.json` from the merged directory and checks three things against the base
+model: no adapter files in the directory; every tensor outside the 168 LoRA target modules is
+bit-identical to base (122 tensors, `moved: 0`); and `merged - base` on the targets equals
+`Σ n_i (α_i/r_i) B_iA_i`. On `merged-ab-s1` that last pass reads
+
+```
+[target] 168 modules, delta_max 0.00157, max |actual-expected| 0.000932
+```
+
+The residual is bf16 storage, not merge error: the increment is ~1.6e-3 and bf16's ulp at these
+weight magnitudes is ~1e-4-1e-3, so stored weights cannot settle "exact" either way. What settles it
+is behaviour — the materialised model and the peft-operator model at the same weight point emit the
+same tokens (95.8 / 1.00, 119 of 120 outputs byte-identical).
+
 ## One evaluation, by hand
 
 ```

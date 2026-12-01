@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """差分旋钮：把交叉项当连续剂量来扫，先扫没人测过的三块。
 
 peftmat 的代数（eval_m.py 里 load_peft_algebra_merge）：

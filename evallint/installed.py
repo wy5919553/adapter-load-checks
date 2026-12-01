@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """[可选] 装法检查：适配器到底进没进模型。需要 peft / transformers / torch。
 
 不做顶层 import —— 主命令不该因为没装 torch 就跑不起来。

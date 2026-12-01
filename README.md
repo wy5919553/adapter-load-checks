@@ -209,6 +209,7 @@ What is in `weight_layer/`:
 | `eval_m.py` | the evaluator: base + adapters, apply a merge operator, generate greedily, grade |
 | `metrics/` | grading packs (`--pack arithmetic`) used by `eval_m.py` |
 | `watch_probe.py` | post-run check that the merge actually took (reads the eval JSON) |
+| `check_pure_weights.py` | is the materialised model really "just weights": no adapter files, non-target tensors bit-identical, target deltas equal the weighted sum |
 | `reason_test_sys_v6.jsonl` | the 300-item arithmetic set; every result uses the first 120 (`--limit 120`) |
 | `lora-vs1-*`, `lora-vs3-*`, `lora-vs4-*` | the adapters: three separately trained pairs (`-r` reasoning, `-k` knowledge, r=16) |
 | `merge_ab.py` | matrix-level merge: W += sum n_i (alpha_i/r_i) B_i A_i (no factor summation, no cross terms) |

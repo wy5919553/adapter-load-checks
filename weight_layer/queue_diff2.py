@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """量级对照：把干净项整体放大到和 clean+s·cross 同样的范数，交叉项设 0。
 
 clean+s·cross 的范数比：s=1 -> 1.534x, s=2 -> 2.093x, s=-1 -> 0.568x

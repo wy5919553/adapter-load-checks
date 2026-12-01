@@ -1,4 +1,4 @@
-﻿import io
+import io
 p = "复现者手册.md"
 s = io.open(p, encoding="utf-8").read()
 s = s.replace("下完检查一下 `qwen2.5-0.5b/model.safetensors` 有没有 900 多兆。两个 LoRA 和题库我会直接发你，那些小。",

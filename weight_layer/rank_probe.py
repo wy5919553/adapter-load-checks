@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """在增量上量秩：干净和 vs 加交叉，谱形状和有效秩差多少。底座不参与。"""
 import json, math
 from safetensors.torch import load_file

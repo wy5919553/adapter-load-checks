@@ -1,4 +1,4 @@
-﻿import sys
+import sys
 print("python", sys.version.split()[0])
 try:
     import torch; print("torch", torch.__version__, "cuda", torch.cuda.is_available())
