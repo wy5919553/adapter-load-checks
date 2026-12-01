@@ -23,6 +23,7 @@ Exit code 0 = all three passes clean, 1 = something moved that should not have.
 """
 import argparse
 import json
+import math
 import os
 import sys
 
@@ -129,9 +130,19 @@ def main():
         w_base = base[k].float()
         actual = mm[k].float() - w_base
         exp = torch.zeros_like(actual)
-        for (sd, sc), n in zip(ads, ns):
-            mod = expected[k]
-            exp += n * sc * (sd[mod + ".lora_B.weight"].float() @ sd[mod + ".lora_A.weight"].float())
+        mode = rec.get("mode", "pure")
+        cross_s = float(rec.get("cross_s", 1.0))
+        mod = expected[k]
+        if mode in ("pure", "both"):
+            for (sd, sc), n in zip(ads, ns):
+                exp += n * sc * (sd[mod + ".lora_B.weight"].float() @ sd[mod + ".lora_A.weight"].float())
+        if mode in ("cross", "both"):
+            for i, (sdi, sci) in enumerate(ads):
+                for j, (sdj, scj) in enumerate(ads):
+                    if i == j:
+                        continue
+                    exp += cross_s * math.sqrt(abs(ns[i]) * sci) * math.sqrt(abs(ns[j]) * scj) * \
+                        (sdi[mod + ".lora_B.weight"].float() @ sdj[mod + ".lora_A.weight"].float())
         e = (actual - exp).abs().max().item()
         errs.append(e)
         dmax.append(exp.abs().max().item())
