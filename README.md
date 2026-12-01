@@ -219,7 +219,7 @@ What is in `weight_layer/`:
 | `queue_ours.py` / `queue_ours2.py` | the same plane once the two coefficients are varied instead of the cross term |
 | `rank_probe.py` | singular-value spectrum of the increment: nominal rank, effective rank, tail energy |
 | `make_fig_true_fake.py` | figure 1 (spectrum + behaviour) |
-| `train_diff.py` | two-branch module with learnable gains; negative result, kept to avoid redoing it |
+| `train_diff.py` | the two-branch form of the same weights (no learnable gains): s=0 must reproduce the materialised cell, so use it as a wiring check, not an experiment |
 | `RESULTS-weight-layer-20261201.md` | all numbers behind the preprint |
 | `paper-weight-layer-v1.pdf` | the preprint as uploaded |
 

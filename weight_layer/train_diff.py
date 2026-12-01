@@ -1,64 +1,68 @@
 # -*- coding: utf-8 -*-
-"""验新架构：把两个已训 LoRA 装进差分模块的两个分支，只让 (g, d) 学。
+"""双支装置：把两个已训 LoRA 装成两支，各自算 B_i(A_i h)，从不合成 [H,H]。
 
-delta = g·clean + d·cross
-      = (c1)·B_r(A_r h) + (c2)·B_k(A_k h) + (c3)·B_r(A_k h) + (c4)·B_k(A_r h)
-  c1 = g·0.82·sc_r + d·q      c2 = g·0.18·sc_k + d·q
-  c3 = c4 = d·q               q = sqrt(0.82·sc_r · 0.18·sc_k)
+    delta = 0.82·sc_r·B_r(A_r h) + 0.18·sc_k·B_k(A_k h)
 
-四个分支的因子全部冻住，只有 (g, d) 两个标量有梯度。训完在 reason_test_sys_v6 上评：
-  (1, 0) 应等于物化那一档（96.7）
-  (1, 1) 应等于 peft linear 那一档（77）
-  (g*, d*) 是模型自己学的配比
+这不是实验，是**同一份权重的另一种摆法**：s=0 时它等于矩阵级加权（真秩 2r），因此这一格
+必然复现 `merge_ab.py --mode pure` 物化出来的 95.8 / 1.00。跑它的唯一用处是体检——确认
+"两支分开算、不合成第三张"这条实现路径没走样，不是能测出新东西的地方。
+
+三条定死的结论（2026-12-01 夜）：
+  - 起作用的是底座；s 必须为 0，s≠0 的格子不是"架构的一个点"，是往回头路上走；
+  - n（增益/剂量那两个可学标量）没有意义，它只是把交叉项按比例加回去，学出来的配比同理；
+  - 因此这里的系数是写死的 0.82/0.18，训练入口和 (g,d) 一起删了。
+
+用法（想复现物化那格就用 merge_ab.py；这个只在要核实现路径时跑）：
+    python train_diff.py --limit 120
+
+口径：reason_test_sys_v6 的前 120 条，贪心，256 token，跟 eval_merged.py 一致。
 """
-import argparse, json, math, os, sys, time
+import argparse
+import json
+import math
+import os
+import re
+import sys
+
 import torch
-import torch.nn.functional as F
 from safetensors.torch import load_file
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-MODEL = os.environ.get("BASE_MODEL", os.path.join(HERE, "models", "qwen2.5-0.5b"))
+_LOCAL_BASE = os.path.join(HERE, "models", "qwen2.5-0.5b")
+MODEL = os.environ.get("BASE_MODEL") or (_LOCAL_BASE if os.path.isdir(_LOCAL_BASE) else "Qwen/Qwen2.5-0.5B-Instruct")
 W_R, W_K = 0.82, 0.18
+STEP = re.compile(r"第一步|步骤|首先|先算|拆成")
 
 
 def load_branch(a):
-    from safetensors.torch import load_file as _lf
     cfg = json.load(open(os.path.join(HERE, a, "adapter_config.json"), encoding="utf-8"))
-    sd = _lf(os.path.join(HERE, a, "adapter_model.safetensors"))
+    sd = load_file(os.path.join(HERE, a, "adapter_model.safetensors"))
     return sd, cfg["lora_alpha"] / cfg["r"]
 
 
 class DiffLinear(torch.nn.Module):
-    """y = W0 x + delta(g, d)，四个低秩分支，只有 g/d 可学。"""
+    """y = W0 x + 0.82·sc_r·B_r(A_r x) + 0.18·sc_k·B_k(A_k x)，系数固定。"""
 
-    def __init__(self, base, Ar, Br, Ak, Bk, sc_r, sc_k, gd):
+    def __init__(self, base, Ar, Br, Ak, Bk, sc_r, sc_k):
         super().__init__()
         self.base = base
         self.register_buffer("Ar", Ar)
         self.register_buffer("Br", Br)
         self.register_buffer("Ak", Ak)
         self.register_buffer("Bk", Bk)
-        self.sc_r, self.sc_k = sc_r, sc_k
-        self.q = math.sqrt(W_R * sc_r * W_K * sc_k)
-        self.gd = gd          # shared [g, d]，requires_grad
+        self.sc_r, self.sc_k = float(sc_r), float(sc_k)
 
     def forward(self, x):
-        g, d = self.gd[0], self.gd[1]
         xf = x.float()                       # 因子存 fp32，前向也在 fp32 里算，最后 cast 回去
-        zr = xf @ self.Ar.T
-        zk = xf @ self.Ak.T
-        c1 = g * W_R * self.sc_r + d * self.q
-        c2 = g * W_K * self.sc_k + d * self.q
-        c3 = d * self.q
-        out = c1 * (zr @ self.Br.T) + c2 * (zk @ self.Bk.T) + c3 * (zr @ self.Bk.T) + c3 * (zk @ self.Br.T)
+        out = (W_R * self.sc_r) * ((xf @ self.Ar.T) @ self.Br.T) + \
+              (W_K * self.sc_k) * ((xf @ self.Ak.T) @ self.Bk.T)
         return self.base(x) + out.to(x.dtype)   # 走原模块，别漏 bias（Qwen2 的 qkv 有 bias）
 
 
-def attach(model, sd_r, sc_r, sd_k, sc_k, gd):
+def attach(model, sd_r, sc_r, sd_k, sc_k):
     mods = sorted({k.split(".lora_A.weight")[0] for k in sd_r if ".lora_A.weight" in k})
-    n = 0
     for m in mods:
         path = m.replace("base_model.model.", "")
         sub = model.get_submodule(path)
@@ -66,118 +70,70 @@ def attach(model, sd_r, sc_r, sd_k, sc_k, gd):
         Br = sd_r[m + ".lora_B.weight"].float().requires_grad_(False)
         Ak = sd_k[m + ".lora_A.weight"].float().requires_grad_(False)
         Bk = sd_k[m + ".lora_B.weight"].float().requires_grad_(False)
-        base = sub
-        new = DiffLinear(base, Ar, Br, Ak, Bk, sc_r, sc_k, gd)
+        new = DiffLinear(sub, Ar, Br, Ak, Bk, sc_r, sc_k)
         parent = model.get_submodule(path.rsplit(".", 1)[0])
         setattr(parent, path.rsplit(".", 1)[1], new)
-        n += 1
-    return n
+    return len(mods)
 
 
-def rows(path, limit=0):
+def rows(path):
     out = []
     with open(os.path.join(HERE, path), encoding="utf-8") as f:
         for line in f:
             line = line.strip()
             if line:
                 out.append(json.loads(line))
-    return out[:limit] if limit else out
+    return out
 
 
-def train(gd, model, tok, device, files, steps, bs=1, lr=0.05, max_len=384):
-    data = []
-    for fn in files:
-        data += rows(fn)
-    opt = torch.optim.Adam([gd], lr=lr)
-    model.train()
-    for i in range(steps):
-        batch = [data[j % len(data)] for j in range(i * bs, i * bs + bs)]
-        losses = []
-        for r in batch:
-            msgs = r["messages"]
-            ids = tok.apply_chat_template(msgs, tokenize=True)[:max_len]
-            prompt = tok.apply_chat_template(msgs[:-1], tokenize=True, add_generation_prompt=True)
-            labels = list(ids)
-            for j in range(min(len(prompt), len(ids))):
-                labels[j] = -100
-            t = torch.tensor([ids]).to(device)
-            lb = torch.tensor([labels]).to(device)
-            out = model(input_ids=t, labels=lb)
-            losses.append(out.loss)
-        loss = torch.stack(losses).mean()
-        opt.zero_grad(); loss.backward(); opt.step()
-        if (i + 1) % 20 == 0 or i == 0:
-            print("  step %4d  loss=%.4f  g=%.4f d=%.4f" % (i + 1, loss.item(), gd[0].item(), gd[1].item()), flush=True)
-    return gd.detach().cpu().numpy().tolist()
-
-
-def evaluate(gd, model, tok, device, data, tag, g, d, limit=120):
+def evaluate(model, tok, device, data, tag, limit=120):
     import eval_m
-    gd.data[0] = g; gd.data[1] = d
     model.eval()
-    ok = 0
-    step_re = eval_m.step if hasattr(eval_m, "step") else None
-    import re
-    step = re.compile(r"第一步|步骤|首先|先算|拆成")
-    outs = []
+    ok, outs = 0, []
     with torch.no_grad():
-        for i, r in enumerate(data[:limit]):
+        for r in data[:limit]:
             if r.get("q") is not None:
                 msgs = [{"role": "user", "content": r["q"]}]
                 gold = str(r["gold"])
             else:
                 msgs = r["messages"]
-                gold = eval_m.extract(msgs[-1]["content"]) or ""
+                _g = msgs[-1]["content"]
+                gold = eval_m.extract(_g)
+                if gold is None:                     # 跟 eval_merged.py 一样：抽不到就取最后一行
+                    _lines = [l for l in _g.strip().split("\n") if l.strip()]
+                    gold = _lines[-1] if _lines else ""
                 msgs = msgs[:-1]
             out = eval_m.gen(model, tok, msgs, device, 256)
             outs.append(out)
             pred, good = eval_m.grade(out, gold)
             ok += good
-    st = sum(1 for o in outs if step.search(o)) / len(outs)
-    print("RESULT %-14s g=%.3f d=%.3f  acc=%.1f  steps=%.2f" % (tag, g, d, ok / len(outs) * 100, st), flush=True)
-    return ok / len(outs)
+    n = len(outs)
+    st = sum(1 for o in outs if STEP.search(o)) / n
+    print("RESULT %-14s acc=%.1f  steps=%.2f" % (tag, ok / n * 100, st), flush=True)
+    return ok / n
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--g", type=float, default=1.0)
-    ap.add_argument("--d", type=float, default=0.0)
-    ap.add_argument("--steps", type=int, default=200)
-    ap.add_argument("--lr", type=float, default=0.05)
     ap.add_argument("--limit", type=int, default=120)
-    ap.add_argument("--train_files", default="reason_train_v6.jsonl,know_train_v6.jsonl")
-    ap.add_argument("--no_train", action="store_true")
+    ap.add_argument("--adapters", default="lora-vs1-r,lora-vs1-k")
     a = ap.parse_args()
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    torch.manual_seed(0)
 
     tok = AutoTokenizer.from_pretrained(MODEL, trust_remote_code=True)
     if tok.pad_token is None:
         tok.pad_token = tok.eos_token
     model = AutoModelForCausalLM.from_pretrained(MODEL, torch_dtype=torch.bfloat16,
                                                  trust_remote_code=True, attn_implementation="sdpa")
-    sdr, scr = load_branch("lora-vs1-r")
-    sdk, sck = load_branch("lora-vs1-k")
-    gd = torch.tensor([a.g, a.d], dtype=torch.float32, requires_grad=True)
-    n = attach(model, sdr, scr, sdk, sck, gd)
+    names = a.adapters.split(",")
+    sdr, scr = load_branch(names[0])
+    sdk, sck = load_branch(names[1])
+    n = attach(model, sdr, scr, sdk, sck)
     model = model.to(device)
-    gd.data = gd.data.to(device)
-    print("挂上 %d 个差分模块，初始 g=%.2f d=%.2f" % (n, a.g, a.d), flush=True)
-
-    if not a.no_train:
-        t0 = time.time()
-        gf, df = train(gd, model, tok, device, a.train_files.split(","), a.steps, lr=a.lr)
-        print("训练完 g=%.4f d=%.4f（%.0fs）" % (gf, df, time.time() - t0), flush=True)
-        json.dump({"g": gf, "d": df, "steps": a.steps, "lr": a.lr},
-                  open(os.path.join(HERE, "diff-trained-params.json"), "w"), ensure_ascii=False, indent=1)
+    print("挂上 %d 个双支模块，系数固定 0.82/0.18，无 n" % n, flush=True)
 
     test = rows("reason_test_sys_v6.jsonl")
-    evaluate(gd, model, tok, device, test, "物化(g1,d0)", 1.0, 0.0, a.limit)
-    evaluate(gd, model, tok, device, test, "DM(g1,d1)", 1.0, 1.0, a.limit)
-    p = os.path.join(HERE, "diff-trained-params.json")
-    if os.path.exists(p):
-        j = json.load(open(p))
-        evaluate(gd, model, tok, device, test, "学到的", j["g"], j["d"], a.limit)
+    evaluate(model, tok, device, test, "双支(0.82,0.18)", a.limit)
 
 
 if __name__ == "__main__":
