@@ -205,6 +205,12 @@ What is in `weight_layer/`:
 
 | file | what it does |
 |---|---|
+| `RUN.md` | how to reproduce every table: environment, exact commands, expected numbers, cost |
+| `eval_m.py` | the evaluator: base + adapters, apply a merge operator, generate greedily, grade |
+| `metrics/` | grading packs (`--pack arithmetic`) used by `eval_m.py` |
+| `watch_probe.py` | post-run check that the merge actually took (reads the eval JSON) |
+| `reason_test_sys_v6.jsonl` | the 300-item arithmetic set; every result uses the first 120 (`--limit 120`) |
+| `lora-vs1-*`, `lora-vs3-*`, `lora-vs4-*` | the adapters: three separately trained pairs (`-r` reasoning, `-k` knowledge, r=16) |
 | `merge_ab.py` | matrix-level merge: W += sum n_i (alpha_i/r_i) B_i A_i (no factor summation, no cross terms) |
 | `eval_merged.py` | evaluate a fully merged model directory against the same 120-item arithmetic set |
 | `queue_diff.py` / `queue_diff2.py` | dose sweep over the cross-term coefficient, and the magnitude-matched control |

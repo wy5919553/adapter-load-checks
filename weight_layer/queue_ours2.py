@@ -1,7 +1,7 @@
 ﻿import os, re, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 HERE=os.path.dirname(os.path.abspath(__file__)); PY=sys.executable
-ENV=dict(os.environ); ENV["BASE_MODEL"]=os.path.join(HERE,"models","qwen2.5-0.5b"); ENV["PYTHONIOENCODING"]="utf-8"
+ENV=dict(os.environ); ENV["BASE_MODEL"]=(os.environ.get("BASE_MODEL") or (os.path.join(HERE,"models","qwen2.5-0.5b") if os.path.isdir(os.path.join(HERE,"models","qwen2.5-0.5b")) else "Qwen/Qwen2.5-0.5B-Instruct")); ENV["PYTHONIOENCODING"]="utf-8"
 LOG=os.path.join(HERE,"queue_ours2.log")
 CELLS=[("k030",0.82,0.30),("k045",0.82,0.45),("k060",0.82,0.60),("r100k030",1.00,0.30)]
 def log(m):

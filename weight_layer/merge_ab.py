@@ -14,7 +14,9 @@ from safetensors.torch import load_file, save_file
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-MODEL = os.environ.get("BASE_MODEL", os.path.join(HERE, "models", "qwen2.5-0.5b"))
+# 本地有 models/qwen2.5-0.5b 就用它，没有就回落到 HF hub 上的公开权重（跟 eval_m.py 一致）
+_LOCAL_BASE = os.path.join(HERE, "models", "qwen2.5-0.5b")
+MODEL = os.environ.get("BASE_MODEL") or (_LOCAL_BASE if os.path.isdir(_LOCAL_BASE) else "Qwen/Qwen2.5-0.5B-Instruct")
 
 
 def merge(adapters, ns, out_dir, save=True):

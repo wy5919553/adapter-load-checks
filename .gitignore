@@ -2,3 +2,6 @@ __pycache__/
 *.pyc
 cards/
 *.warn
+eval-*.json
+queue_*.log
+
