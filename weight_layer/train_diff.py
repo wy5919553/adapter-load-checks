@@ -43,21 +43,23 @@ def load_branch(a):
 
 
 class DiffLinear(torch.nn.Module):
-    """y = W0 x + 0.82·sc_r·B_r(A_r x) + 0.18·sc_k·B_k(A_k x)，系数固定。"""
+    """y = W0 x + B_r(A_r x) + B_k(A_k x)。
 
-    def __init__(self, base, Ar, Br, Ak, Bk, sc_r, sc_k):
+    权重和 α/r 已经在装进来之前折进 A 里了（见 attach），所以这里没有任何系数——
+    n1·a1 + n2·a2 的 n 不在前向路径上，也就不存在"调 n"这件事。
+    """
+
+    def __init__(self, base, Ar, Br, Ak, Bk):
         super().__init__()
         self.base = base
         self.register_buffer("Ar", Ar)
         self.register_buffer("Br", Br)
         self.register_buffer("Ak", Ak)
         self.register_buffer("Bk", Bk)
-        self.sc_r, self.sc_k = float(sc_r), float(sc_k)
 
     def forward(self, x):
         xf = x.float()                       # 因子存 fp32，前向也在 fp32 里算，最后 cast 回去
-        out = (W_R * self.sc_r) * ((xf @ self.Ar.T) @ self.Br.T) + \
-              (W_K * self.sc_k) * ((xf @ self.Ak.T) @ self.Bk.T)
+        out = (xf @ self.Ar.T) @ self.Br.T + (xf @ self.Ak.T) @ self.Bk.T
         return self.base(x) + out.to(x.dtype)   # 走原模块，别漏 bias（Qwen2 的 qkv 有 bias）
 
 
@@ -66,11 +68,12 @@ def attach(model, sd_r, sc_r, sd_k, sc_k):
     for m in mods:
         path = m.replace("base_model.model.", "")
         sub = model.get_submodule(path)
-        Ar = sd_r[m + ".lora_A.weight"].float().requires_grad_(False)
+        # 系数折进 A：A ← (n·α/r)·A，于是前向只剩加法
+        Ar = (W_R * sc_r * sd_r[m + ".lora_A.weight"].float()).requires_grad_(False)
         Br = sd_r[m + ".lora_B.weight"].float().requires_grad_(False)
-        Ak = sd_k[m + ".lora_A.weight"].float().requires_grad_(False)
+        Ak = (W_K * sc_k * sd_k[m + ".lora_A.weight"].float()).requires_grad_(False)
         Bk = sd_k[m + ".lora_B.weight"].float().requires_grad_(False)
-        new = DiffLinear(sub, Ar, Br, Ak, Bk, sc_r, sc_k)
+        new = DiffLinear(sub, Ar, Br, Ak, Bk)
         parent = model.get_submodule(path.rsplit(".", 1)[0])
         setattr(parent, path.rsplit(".", 1)[1], new)
     return len(mods)
