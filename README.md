@@ -190,3 +190,31 @@ We added three things:
 - `evallint/` — an audit checker for *existing* evaluation result files. It does not load a model; it reads the JSON and reports five checks (scoring extractor, answer-mode/style, train-set overlap, fidelity, template placeholders) with a verdict and a responsibility label. 976 historical outputs are in `docs/`.
 - `verify_install.py` — compares a mounted run against an un-mounted base reference question by question. If the two are byte-identical, the adapter was probably never installed.
 - `docs/` — the second paper draft (`第二篇-成稿-20261126.md`) and the 2026-11-26 per-experiment results (entry-point pinning, format differential, template probe).
+
+## Weight-layer reasoning-trace collapse (2026-12-01)
+
+Preprint: **权重层的推理轨迹消失：伪秩、剂量与入口**
+DOI: [10.5281/zenodo.24709821](https://doi.org/10.5281/zenodo.24709821)
+
+Claim: without any training, merging two LoRA adapters at the factor level (the operator that sums
+A's and B's separately, as peft does in `combination_type="linear"`) collapses the rank of the merged
+increment from 2r to r and pushes the model from "write the steps" to "emit a bare number", while the
+answers stay largely correct. Matrix-level addition keeps 2r and does not.
+
+What is in `weight_layer/`:
+
+| file | what it does |
+|---|---|
+| `merge_ab.py` | matrix-level merge: W += sum n_i (alpha_i/r_i) B_i A_i (no factor summation, no cross terms) |
+| `eval_merged.py` | evaluate a fully merged model directory against the same 120-item arithmetic set |
+| `queue_diff.py` / `queue_diff2.py` | dose sweep over the cross-term coefficient, and the magnitude-matched control |
+| `queue_prefill_dm.py` | pinning the first generated token ("第一步：") versus control prefixes |
+| `queue_ours.py` / `queue_ours2.py` | the same plane once the two coefficients are varied instead of the cross term |
+| `rank_probe.py` | singular-value spectrum of the increment: nominal rank, effective rank, tail energy |
+| `make_fig_true_fake.py` | figure 1 (spectrum + behaviour) |
+| `train_diff.py` | two-branch module with learnable gains; negative result, kept to avoid redoing it |
+| `RESULTS-weight-layer-20261201.md` | all numbers behind the preprint |
+| `paper-weight-layer-v1.pdf` | the preprint as uploaded |
+
+Headline numbers: clean merge 96.7, factor-level 77.0, pure cross-term 90.3, magnitude-matched
+control 84.2, pinning the first token 96.1 (vs 88-89 for other prefixes).
