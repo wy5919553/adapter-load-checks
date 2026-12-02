@@ -5,3 +5,5 @@ cards/
 eval-*.json
 queue_*.log
 
+merged-*/
+merged-*
